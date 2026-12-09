@@ -1,11 +1,13 @@
 import makeWASocket, {
   useMultiFileAuthState,
   DisconnectReason,
+  fetchLatestBaileysVersion,
 } from "@whiskeysockets/baileys";
 import pino from "pino";
 import http from "http";
+import fs from "fs";
 
-const NUMERO = process.env.NUMERO; // ex: 5511999999999
+const NUMERO = process.env.NUMERO;
 const API_KEY = process.env.GEMINI_API_KEY;
 const MODELO = process.env.MODELO || "gemini-flash-latest";
 const AUTH_DIR = process.env.AUTH_DIR || "auth";
@@ -15,7 +17,6 @@ const PROMPT =
 
 const historico = {};
 
-// Servidor simples para o Railway saber que o app está vivo
 http.createServer((_, res) => res.end("ok")).listen(process.env.PORT || 3000);
 
 async function perguntarIA(jid, texto) {
@@ -61,34 +62,43 @@ async function perguntarIA(jid, texto) {
 
 async function iniciar() {
   const { state, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
+  const { version } = await fetchLatestBaileysVersion();
+
   const sock = makeWASocket({
+    version,
     auth: state,
     logger: pino({ level: "silent" }),
     printQRInTerminal: false,
+    browser: ["Ubuntu", "Chrome", "20.0.04"],
   });
 
-  if (!sock.authState.creds.registered) {
-    setTimeout(async () => {
+  let pediuCodigo = false;
+
+  sock.ev.on("creds.update", saveCreds);
+
+  sock.ev.on("connection.update", async (u) => {
+    const { connection, lastDisconnect, qr } = u;
+
+    if (qr && !sock.authState.creds.registered && !pediuCodigo) {
+      pediuCodigo = true;
       try {
         const code = await sock.requestPairingCode(NUMERO);
         console.log("CODIGO DE PAREAMENTO:", code);
       } catch (e) {
         console.log("Erro ao gerar código:", e.message);
       }
-    }, 3000);
-  }
+    }
 
-  sock.ev.on("creds.update", saveCreds);
-
-  sock.ev.on("connection.update", ({ connection, lastDisconnect }) => {
     if (connection === "open") console.log("Conectado!");
+
     if (connection === "close") {
       const code = lastDisconnect?.error?.output?.statusCode;
-      if (code !== DisconnectReason.loggedOut) {
-        setTimeout(iniciar, 3000);
-      } else {
-        console.log("Sessão encerrada. Apague a pasta da sessão e refaça o pareamento.");
+      console.log("Conexão fechada. Código:", code);
+      if (code === DisconnectReason.loggedOut) {
+        console.log("Sessão encerrada. Limpando e gerando novo código...");
+        fs.rmSync(AUTH_DIR, { recursive: true, force: true });
       }
+      setTimeout(iniciar, 5000);
     }
   });
 
