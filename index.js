@@ -6,8 +6,9 @@ import makeWASocket, {
 import pino from "pino";
 import http from "http";
 import fs from "fs";
+import path from "path";
 
-const NUMERO = process.env.NUMERO;
+const NUMERO = (process.env.NUMERO || "").replace(/\D/g, "");
 const API_KEY = process.env.GEMINI_API_KEY;
 const MODELO = process.env.MODELO || "gemini-flash-latest";
 const AUTH_DIR = process.env.AUTH_DIR || "auth";
@@ -18,6 +19,17 @@ const PROMPT =
 const historico = {};
 
 http.createServer((_, res) => res.end("ok")).listen(process.env.PORT || 3000);
+
+function limparSessao() {
+  try {
+    if (!fs.existsSync(AUTH_DIR)) return;
+    for (const f of fs.readdirSync(AUTH_DIR)) {
+      fs.rmSync(path.join(AUTH_DIR, f), { recursive: true, force: true });
+    }
+  } catch (e) {
+    console.log("Erro ao limpar sessão:", e.message);
+  }
+}
 
 async function perguntarIA(jid, texto) {
   const h = (historico[jid] ||= []);
@@ -94,9 +106,13 @@ async function iniciar() {
     if (connection === "close") {
       const code = lastDisconnect?.error?.output?.statusCode;
       console.log("Conexão fechada. Código:", code);
+      try {
+        sock.ev.removeAllListeners();
+        sock.end();
+      } catch {}
       if (code === DisconnectReason.loggedOut) {
-        console.log("Sessão encerrada. Limpando e gerando novo código...");
-        fs.rmSync(AUTH_DIR, { recursive: true, force: true });
+        console.log("Sessão encerrada. Limpando para novo pareamento...");
+        limparSessao();
       }
       setTimeout(iniciar, 5000);
     }
